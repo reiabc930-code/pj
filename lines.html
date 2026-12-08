@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>集中線（背景透過）</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+  canvas { display: block; width: 100%; height: 100%; }
+</style>
+</head>
+<body>
+<canvas id="lines"></canvas>
+
+<script>
+const LINE_COLOR = '#000000'; // 線の色
+const LINE_COUNT = 90;        // 線の数
+const SPEED = 1.2;            // 流れる速さ（1秒に、中心から外まで何回分進むか）
+const CENTER = 0.45;          // 中心の空ける大きさ（0〜1。1で画面の端まで空く）
+const LENGTH = 0.35;          // 線の長さ（中心から外までを1とする）
+const WIDTH = 0.008;          // 線の太さ（画面の短い辺に対する割合）
+
+const OUTER = 1.5;            // 線が消える位置。画面の角（約1.41）より外にする
+
+const canvas = document.getElementById('lines');
+const c = canvas.getContext('2d'); // 何も描いていないところは透明になる
+
+function resize() {
+  canvas.width = Math.round(canvas.clientWidth * devicePixelRatio);
+  canvas.height = Math.round(canvas.clientHeight * devicePixelRatio);
+}
+window.addEventListener('resize', resize);
+resize();
+
+// progress は線の先頭の位置。0 = 空けた中心のふち、1 = 画面の外
+function newLine(progress) {
+  return {
+    progress,
+    angle: Math.random() * Math.PI * 2,
+    speed: SPEED * (0.7 + Math.random() * 0.6),
+    width: WIDTH * (0.4 + Math.random() * 1.2),
+  };
+}
+
+// 最初から画面全体に線があるように、位置をばらけさせる
+const lines = Array.from({ length: LINE_COUNT }, () => newLine(Math.random() * (1 + LENGTH)));
+
+// 外へ行くほど速く進むように、中心からの距離を決める
+function radius(progress) {
+  return CENTER * Math.pow(OUTER / CENTER, progress);
+}
+
+function drawLine(line) {
+  const halfW = canvas.width / 2;
+  const halfH = canvas.height / 2;
+  const head = radius(line.progress);
+  const tail = radius(Math.max(0, line.progress - LENGTH));
+
+  // 画面の縦横比に合わせた、だ円の上の位置にする
+  const dx = Math.cos(line.angle) * halfW;
+  const dy = Math.sin(line.angle) * halfH;
+  const headX = halfW + dx * head;
+  const headY = halfH + dy * head;
+
+  // 線に垂直な向き。外側ほど太くする
+  const thickness = (line.width * Math.min(canvas.width, canvas.height) * head) / 2;
+  const length = Math.hypot(dx, dy);
+  const nx = (-dy / length) * thickness;
+  const ny = (dx / length) * thickness;
+
+  // 中心側がとがった、細長い三角形
+  c.beginPath();
+  c.moveTo(halfW + dx * tail, halfH + dy * tail);
+  c.lineTo(headX + nx, headY + ny);
+  c.lineTo(headX - nx, headY - ny);
+  c.fill();
+}
+
+let lastTime = performance.now();
+
+function frame(time) {
+  const dt = Math.min(0.1, Math.max(0, (time - lastTime) / 1000)); // 前の描画からの秒数
+  lastTime = time;
+
+  c.clearRect(0, 0, canvas.width, canvas.height); // 毎回、透明に戻す
+  c.fillStyle = LINE_COLOR;
+  for (let i = 0; i < lines.length; i++) {
+    lines[i].progress += lines[i].speed * dt;
+    if (lines[i].progress > 1 + LENGTH) lines[i] = newLine(0); // 画面の外に出たら、中心から出し直す
+    drawLine(lines[i]);
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
