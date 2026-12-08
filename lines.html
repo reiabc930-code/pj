@@ -16,7 +16,7 @@
 <body>
 <main>
   <h1>MR 集中線</h1>
-  <p>現実の風景の中に、背景が透明な集中線を出します。</p>
+  <p>現実の風景の中に、背景が透明な集中線を出します。出す・消すは、PCの操作画面のボタンで切り替えます。</p>
   <button id="start" disabled>MRを始める</button>
   <p id="message">準備中です。この表示が変わらないときは、three.js を読み込めていません。インターネットの接続を確認してください。</p>
 </main>
@@ -37,6 +37,10 @@ const OUTER = 1.5;            // 線が消える位置。板の角（約1.41）�
 const BOARD_WIDTH = 1.6;
 const BOARD_HEIGHT = 0.9;
 const BOARD_DISTANCE = 1.5;   // 始めた位置から板までの距離
+
+// ---- PC のサーバーとの通信（単位はミリ秒） ----
+const POLL_INTERVAL = 100;    // 状態を読みにいく間隔
+const LOST_AFTER = 1000;      // この時間届かなければ、集中線を消す
 
 const startButton = document.getElementById('start');
 const message = document.getElementById('message');
@@ -126,14 +130,38 @@ const board = new THREE.Mesh(
 board.position.set(0, 0, -BOARD_DISTANCE); // 前は -z
 scene.add(board);
 
-// ---- 4. 毎フレームの処理（一度登録すれば、くり返し呼ばれる） ----
+// ---- 4. PC のボタンの状態を読みにいく ----
+let visibleOnPC = false;       // PC のボタンが「出す」になっているか
+let lastReplyTime = -Infinity; // 最後にサーバーから届いた時刻
+let currentSession = null;     // 表示中の MR
+
+async function pollStatus(session) {
+  while (currentSession === session) { // MR を終えたら止まる
+    try {
+      const response = await fetch('/status', { signal: AbortSignal.timeout(LOST_AFTER) });
+      if (response.ok) {
+        visibleOnPC = (await response.json()).visible;
+        lastReplyTime = performance.now();
+      }
+    } catch {
+      // 届かなかったときは、次の回でまた読みにいく
+    }
+    await new Promise((resolve) => setTimeout(resolve, POLL_INTERVAL));
+  }
+}
+
+// ---- 5. 毎フレームの処理（一度登録すれば、くり返し呼ばれる） ----
 renderer.setAnimationLoop((time) => {
-  frame(time);
-  texture.needsUpdate = true; // 描き直した絵を板に反映する
+  const connected = performance.now() - lastReplyTime < LOST_AFTER;
+  board.visible = visibleOnPC && connected;
+  if (board.visible) {
+    frame(time);
+    texture.needsUpdate = true; // 描き直した絵を板に反映する
+  }
   renderer.render(scene, camera);
 });
 
-// ---- 5. WebXR が使えるか確かめて、MR を始める ----
+// ---- 6. WebXR が使えるか確かめて、MR を始める ----
 async function findProblem() {
   if (!window.isSecureContext) {
     return 'https:// で開いてください。WebXR は https:// のページでしか使えません。';
@@ -152,10 +180,13 @@ async function startMR() {
     const session = await navigator.xr.requestSession('immersive-ar');
     startButton.disabled = true;
     session.addEventListener('end', () => {
+      currentSession = null;
       startButton.disabled = false;
       message.textContent = 'MRを終了しました。';
     });
     await renderer.xr.setSession(session);
+    currentSession = session;
+    pollStatus(session);
     message.textContent = 'MRを表示しています。';
   } catch (error) {
     message.textContent = `MRを始められませんでした: ${error.message}`;
